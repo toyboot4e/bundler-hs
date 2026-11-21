@@ -15,7 +15,9 @@ module Bundler.Config
 where
 
 import Options.Applicative
+import Data.Version (showVersion)
 import Options.Applicative.Help.Pretty (Doc, pretty, vsep)
+import Paths_bundler_hs (version)
 
 data Config = Config
   { -- | The user's source file to bundle.
@@ -235,12 +237,18 @@ treeShakeOptions =
 configParserInfo :: ParserInfo Config
 configParserInfo =
   info
-    (configParser <**> helper)
+    (configParser <**> helper <**> versioner)
     ( fullDesc
         <> progDesc "Expand local library imports into one self-contained Haskell file on stdout"
         <> header "bundler-hs - Haskell source bundler for competitive programming"
         <> footerDoc (Just footerNotes)
     )
+
+versioner :: Parser (a -> a)
+versioner =
+  infoOption
+    ("bundler-hs " <> showVersion version)
+    (long "version" <> short 'v' <> help "Show version")
 
 -- | Minification notes and the --rename-cmd protocols, shown at the bottom of --help. Keep the
 -- rename part in sync with 'Bundler.RenameCmd.RenameQuery'.

@@ -48,6 +48,8 @@ library
     Bundler.Symbols
     Bundler.Utf8
 
+  other-modules:   Paths_bundler_hs
+  autogen-modules: Paths_bundler_hs
   build-depends:
     , base                  >=4.18 && <5
     , bytestring
