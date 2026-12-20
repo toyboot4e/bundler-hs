@@ -14,8 +14,8 @@ module Bundler.Config
   )
 where
 
-import Options.Applicative
 import Data.Version (showVersion)
+import Options.Applicative
 import Options.Applicative.Help.Pretty (Doc, pretty, vsep)
 import Paths_bundler_hs (version)
 
