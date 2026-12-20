@@ -62,8 +62,14 @@
               pkgs.haskellPackages.cabal-install
               pkgs.haskellPackages.haskell-language-server
               pkgs.just
+              pkgs.hk
               treefmtEval.config.build.wrapper
             ];
+            shellHook = ''
+              if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+                hk install --quiet
+              fi
+            '';
           };
         }
       );

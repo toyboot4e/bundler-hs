@@ -1,0 +1,37 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+local fast = new Mapping<String, Step> {
+    ["treefmt"] {
+        glob = List("**/*.hs", "**/*.nix", "**/*.cabal")
+        exclude = "test/fixtures/**"
+        check = "treefmt --no-cache --fail-on-change {{ files }}"
+        fix = "treefmt --no-cache {{ files }}"
+    }
+    ["check_merge_conflict"] = Builtins.check_merge_conflict
+}
+
+local slow = new Mapping<String, Step> {
+    ["cabal-test"] {
+        glob = List("src/**", "app/**", "test/**", "*.cabal", "cabal.project")
+        check = "cabal build all --enable-tests && cabal test --test-show-details=direct"
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps = fast
+    }
+    ["pre-push"] {
+        steps = slow
+    }
+    ["check"] {
+        steps = (fast) { ...slow }
+    }
+    ["fix"] {
+        fix = true
+        steps = fast
+    }
+}
