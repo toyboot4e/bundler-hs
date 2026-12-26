@@ -11,6 +11,7 @@ module Bundler.Ghc
   ( TargetGhc (..),
     builtinGhc,
     glasgowHaskell,
+    parseBrowse,
     parsePreludeExports,
     resolveTargetGhc,
   )
@@ -21,7 +22,7 @@ import Bundler.Error
 import Bundler.PreludeNames (preludeNames, preludeNamesFor)
 import Bundler.Symbols (NsKey (..), OccKey, isOperatorString)
 import Control.Exception (IOException, try)
-import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
+import Control.Monad.Trans.Except (ExceptT (..), catchE, runExceptT, throwE)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, isPrefixOf, sort)
@@ -76,12 +77,32 @@ resolveTargetGhc source = case source of
             <> "); assuming GHC 9.12. Pass --ghc or --ghc-version to name the compiler."
         pure (Right builtinGhc)
 
+-- | Starting ghc dominates the bundler's run time, so everything is asked in
+-- one go through its interpreter. A ghc without one, or older than 9.0 (no
+-- @fullCompilerVersion@), is asked in separate steps instead.
 probeGhc :: FilePath -> IO (Either String TargetGhc)
-probeGhc exe = runExceptT $ do
-  versionText <- run ["--numeric-version"]
-  version <- case traverse readMaybe (splitOn '.' (trim versionText)) of
-    Just parts@(_ : _) -> pure parts
-    _ -> throwE ("unexpected --numeric-version output: " <> show versionText)
+probeGhc exe = runExceptT (probeAtOnce exe `catchE` const (probeInSteps exe))
+
+probeAtOnce :: FilePath -> ExceptT String IO TargetGhc
+probeAtOnce exe = do
+  out <- runGhc exe (isolation <> ["-e", printVersion, "-e", ":browse Prelude"])
+  let (versionText, browsed) = break (== '\n') out
+      prelude = parseBrowse browsed
+  version <- parseVersion versionText
+  if Set.null prelude
+    then throwE "no names found in :browse Prelude"
+    else pure (TargetGhc version prelude)
+  where
+    -- Neither the user's GHCi settings and package environment nor modules in
+    -- the working directory may leak into the answer. The width keeps every
+    -- declaration on one line for 'parseBrowse'.
+    isolation =
+      ["-ignore-dot-ghci", "-package-env", "-", "-hide-all-packages", "-package", "base", "-i", "-dppr-cols=10000"]
+    printVersion = "putStrLn (Data.Version.showVersion System.Info.fullCompilerVersion)"
+
+probeInSteps :: FilePath -> ExceptT String IO TargetGhc
+probeInSteps exe = do
+  version <- parseVersion =<< run ["--numeric-version"]
   libDir <- trim <$> run ["--print-libdir"]
   iface <- ExceptT (findPreludeIface libDir)
   dump <- run ["--show-iface", iface]
@@ -90,15 +111,27 @@ probeGhc exe = runExceptT $ do
     then throwE ("no exports found in " <> iface)
     else pure (TargetGhc version prelude)
   where
-    run args = ExceptT $ do
-      result <- try (readProcess (proc exe args))
-      pure $ case result of
-        Left (e :: IOException) -> Left (show e)
-        Right (ExitSuccess, out, _) -> Right (decode out)
-        Right (ExitFailure n, _, err) ->
-          Left (unwords (exe : args) <> " exited with code " <> show n <> ": " <> trim (decode err))
+    run = runGhc exe
+
+runGhc :: FilePath -> [String] -> ExceptT String IO String
+runGhc exe args = ExceptT $ do
+  result <- try (readProcess (proc exe args))
+  pure $ case result of
+    Left (e :: IOException) -> Left (show e)
+    Right (ExitSuccess, out, _) -> Right (decode out)
+    Right (ExitFailure n, _, err) ->
+      Left (unwords (exe : args) <> " exited with code " <> show n <> ": " <> trim (decode err))
+  where
     decode = T.unpack . TE.decodeUtf8Lenient . LBS.toStrict
-    trim = dropWhileEnd isSpace . dropWhile isSpace
+
+trim :: String -> String
+trim = dropWhileEnd isSpace . dropWhile isSpace
+
+parseVersion :: (Monad m) => String -> ExceptT String m [Int]
+parseVersion text = case traverse readMaybe (splitOn '.' (trim text)) of
+  Just parts@(_ : _) -> pure parts
+  _ -> throwE ("unexpected version: " <> show text)
+  where
     splitOn c s = case break (== c) s of
       (chunk, _ : rest) -> chunk : splitOn c rest
       (chunk, []) -> [chunk]
@@ -125,6 +158,29 @@ findPreludeIface libDir = do
       pure [dir </> name | name <- names, isBase name]
     -- base-4.19.2.0, not base-compat-0.14.
     isBase name = "base-" `isPrefixOf` name && all isDigit (take 1 (drop 5 name))
+
+-- | The names in GHCi's @:browse@ output, given one declaration or class
+-- method per line. Entities the module does not export are printed qualified
+-- (@data Int = GHC.Types.I# ..@). Operators are left out, as in
+-- 'preludeNames'.
+parseBrowse :: String -> Set OccKey
+parseBrowse = Set.fromList . concatMap (declared . words) . lines
+  where
+    declared ws = case ws of
+      name : "::" : _ -> [(NsValue, name) | exported name]
+      "type" : name : _ -> typeName name
+      "class" : rest -> concatMap typeName (take 1 (afterContext rest))
+      keyword : rest
+        | keyword `elem` ["data", "newtype"] ->
+            let (lhs, rhs) = break (== "=") rest
+             in concatMap typeName (take 1 (afterContext lhs)) <> constructors rhs
+      _ -> []
+    typeName name = [(NsTcCls, name) | exported name]
+    constructors ws = [(NsData, c) | (sep, c) <- zip ws (drop 1 ws), sep `elem` ["=", "|"], exported c]
+    afterContext ws = case break (== "=>") ws of
+      (_, _ : rest) -> rest
+      _ -> ws
+    exported = all (\c -> isAlphaNum c || c `elem` "_'")
 
 -- | The names in the @exports:@ section of @ghc --show-iface@ output.
 --

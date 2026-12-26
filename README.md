@@ -32,7 +32,7 @@ bundler-hs Main.hs --lib path/to/your/library > submission.hs
 ```
 
 > [!TIP]
-> **Pass `--ghc-version` to make it much faster.** By default every run starts `ghc` three times to ask about your compiler, which takes most of the run time. State the version of the judge's GHC to skip that (e.g., about 0.36s to 0.03s on a small file):
+> **Pass `--ghc-version` to make it much faster.** By default every run starts `ghc` to ask about your compiler, which takes most of the run time. State the version of the judge's GHC to skip that (e.g., about 0.2s to 0.03s on a small file):
 >
 > ```sh
 > bundler-hs Main.hs --lib path/to/your/library --ghc-version 9.8.4 > submission.hs

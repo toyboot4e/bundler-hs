@@ -11,7 +11,7 @@ import Bundler.Config
     parseConfigFromArgs,
   )
 import Bundler.Error (BundleError (..), renderBundleError)
-import Bundler.Ghc (TargetGhc (..), builtinGhc, glasgowHaskell, parsePreludeExports)
+import Bundler.Ghc (TargetGhc (..), builtinGhc, glasgowHaskell, parseBrowse, parsePreludeExports, resolveTargetGhc)
 import Bundler.PreludeNames (preludeNamesFor)
 import Control.Exception (bracket_)
 import Control.Monad (filterM, when)
@@ -70,6 +70,7 @@ main = do
                 [ formatFailureSalvage,
                   utf8UnderNonUtf8Locale,
                   builtinPreludeMatchesGhc,
+                  probesAgree,
                   statedVersionPrelude,
                   statedVersionRunsNoGhc,
                   malformedGhcVersion,
@@ -146,6 +147,21 @@ builtinPreludeMatchesGhc =
       readFile
         ("test" </> "fake-ghc" </> "9.10.3" </> "lib" </> "x86_64-linux-ghc-9.10.3" </> "base-4.20.2.0" </> "Prelude" <.> "hi")
     assertEqual "names" (tgPrelude builtinGhc) (parsePreludeExports dump)
+
+-- | The fake 9.10.3 answers the combined query, the fake 9.8.4 only the
+-- separate ones.
+probesAgree :: TestTree
+probesAgree =
+  testCase "the combined and the separate ghc queries both work" $ do
+    browsed <- readFile ("test" </> "fake-ghc" </> "9.10.3" </> "browse")
+    assertEqual "browse" (tgPrelude builtinGhc) (parseBrowse browsed)
+    mapM_ probed [("9.10.3", [9, 10, 3]), ("9.8.4", [9, 8, 4])]
+  where
+    probed (name, version) = do
+      result <- resolveTargetGhc (GhcExecutable (fakeGhc name))
+      target <- either (assertFailure . renderBundleError) pure result
+      assertEqual name version (tgVersion target)
+      assertEqual name (preludeNamesFor version) (tgPrelude target)
 
 statedVersionPrelude :: TestTree
 statedVersionPrelude =

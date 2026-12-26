@@ -1,11 +1,12 @@
 #!/bin/sh
-# Stands in for a real ghc in the tests: answers the three queries the
-# bundler makes. Prelude.hi holds the exports section of a real
-# `ghc --show-iface Prelude.hi`.
+# Stands in for a real ghc in the tests: answers the queries the bundler
+# makes. Prelude.hi holds the exports section of a real
+# `ghc --show-iface Prelude.hi`, and browse the real answer to the combined
+# query. Without a browse file it acts as a ghc that has no interpreter.
 here=$(dirname "$0")
 case "$1" in
   --numeric-version) cat "$here/version" ;;
   --print-libdir) echo "$here/lib" ;;
   --show-iface) cat "$2" ;;
-  *) exit 1 ;;
+  *) cat "$here/browse" ;;
 esac
