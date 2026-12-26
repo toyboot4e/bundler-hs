@@ -2,6 +2,7 @@ module Bundler.Config
   ( Config (..),
     EmbedPosition (..),
     FormatMode (..),
+    GhcSource (..),
     MinifyOptions (..),
     TreeShakeOptions (..),
     anyMinify,
@@ -14,6 +15,7 @@ module Bundler.Config
   )
 where
 
+import Data.Char (isDigit)
 import Data.Version (showVersion)
 import Options.Applicative
 import Options.Applicative.Help.Pretty (Doc, pretty, vsep)
@@ -30,9 +32,8 @@ data Config = Config
     -- library modules (@-D NAME[=VALUE]@, repeatable). These take
     -- precedence over a project's @cpp-options@.
     cfgDefines :: [(String, String)],
-    -- | The compiler the bundle is built for (@--ghc PATH@), asked for its
-    -- version and its Prelude. 'Nothing' means the @ghc@ on @PATH@.
-    cfgGhc :: Maybe FilePath,
+    -- | How the compiler the bundle is built for is determined.
+    cfgGhc :: GhcSource,
     -- | Optional external command implementing the rename protocol
     -- (@--rename-cmd CMD@).
     cfgRenameCmd :: Maybe String,
@@ -47,6 +48,17 @@ data Config = Config
     -- declarations.
     cfgEmbedPosition :: EmbedPosition
   }
+  deriving (Show)
+
+-- | Where the target compiler's version and Prelude come from.
+data GhcSource
+  = -- | Ask the @ghc@ on @PATH@ (the default).
+    GhcOnPath
+  | -- | Ask this executable (@--ghc PATH@).
+    GhcExecutable FilePath
+  | -- | Ask nobody (@--ghc-version VERSION@): the version components, most
+    -- significant first, with the built-in Prelude names.
+    GhcVersion [Int]
   deriving (Show)
 
 -- | Placement of expanded library modules in the bundle. Haskell is
@@ -132,13 +144,7 @@ configParser =
               <> help "Define a CPP macro for the library modules' # directives (repeatable)"
           )
       )
-    <*> optional
-      ( strOption
-          ( long "ghc"
-              <> metavar "PATH"
-              <> help "GHC the bundle is built for: its version and Prelude are queried (default: ghc on PATH)"
-          )
-      )
+    <*> ghcSource
     <*> optional
       ( strOption
           ( long "rename-cmd"
@@ -163,6 +169,36 @@ readDefine = eitherReader $ \s -> case break (== '=') s of
   ([], _) -> Left ("expected NAME or NAME=VALUE, got " <> show s)
   (name, '=' : v) -> Right (name, v)
   (name, _) -> Right (name, "1")
+
+ghcSource :: Parser GhcSource
+ghcSource =
+  ( GhcExecutable
+      <$> strOption
+        ( long "ghc"
+            <> metavar "PATH"
+            <> help "GHC the bundle is built for: its version and Prelude are queried (default: ghc on PATH)"
+        )
+  )
+    <|> ( GhcVersion
+            <$> option
+              readGhcVersion
+              ( long "ghc-version"
+                  <> metavar "VERSION"
+                  <> help "Version of the GHC the bundle is built for, e.g. 9.8.4: faster, as no ghc is run"
+              )
+        )
+    <|> pure GhcOnPath
+
+-- | At least @MAJOR.MINOR@, which is what @__GLASGOW_HASKELL__@ is made of.
+readGhcVersion :: ReadM [Int]
+readGhcVersion = eitherReader $ \s -> case components s of
+  parts@(_ : _ : _) | all isNumber parts -> Right (map read parts)
+  _ -> Left ("expected a version like 9.8.4, got " <> show s)
+  where
+    isNumber part = not (null part) && all isDigit part
+    components s = case break (== '.') s of
+      (part, _ : rest) -> part : components rest
+      (part, []) -> [part]
 
 readEmbedPosition :: ReadM EmbedPosition
 readEmbedPosition = eitherReader $ \s -> case s of

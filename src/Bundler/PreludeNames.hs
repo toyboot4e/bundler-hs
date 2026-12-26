@@ -1,5 +1,5 @@
 -- | The names the implicit Prelude import brings into unqualified scope,
--- for when no compiler can be asked ('Bundler.Ghc.builtinGhc').
+-- for when no compiler is asked (@--ghc-version@, 'Bundler.Ghc.builtinGhc').
 --
 -- Generated from @ghc -e ':browse Prelude'@ (base 4.20). Operators are left
 -- out on purpose: an operator can never take a suffix, so the bundler cannot
@@ -7,12 +7,22 @@
 -- only turn bundles that work today into errors.
 module Bundler.PreludeNames
   ( preludeNames,
+    preludeNamesFor,
   )
 where
 
 import Bundler.Symbols (NsKey (..), OccKey)
 import Data.Set (Set)
 import Data.Set qualified as Set
+
+-- | 'preludeNames' as of a GHC version, without the names that joined the
+-- Prelude later. Not tracked further back than GHC 9.4.
+preludeNamesFor :: [Int] -> Set OccKey
+preludeNamesFor version =
+  preludeNames
+    `Set.difference` Set.fromList [(NsValue, n) | (since, n) <- additions, version < since]
+  where
+    additions = [([9, 6], "liftA2"), ([9, 10], "foldl'")]
 
 -- | Every alphanumeric name Prelude exports, in its namespace bucket. A
 -- library name that keeps its original spelling in the bundle must avoid

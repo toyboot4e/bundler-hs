@@ -6,7 +6,7 @@
 -- two things about it shape the output: its version, which CPP conditionals
 -- and cabal @impl(ghc)@ conditions branch on, and what its Prelude exports,
 -- which no library name may collide with. Both are asked of a @ghc@
--- executable rather than assumed.
+-- executable, unless the user states the version.
 module Bundler.Ghc
   ( TargetGhc (..),
     builtinGhc,
@@ -16,8 +16,9 @@ module Bundler.Ghc
   )
 where
 
+import Bundler.Config (GhcSource (..))
 import Bundler.Error
-import Bundler.PreludeNames (preludeNames)
+import Bundler.PreludeNames (preludeNames, preludeNamesFor)
 import Bundler.Symbols (NsKey (..), OccKey, isOperatorString)
 import Control.Exception (IOException, try)
 import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
@@ -58,11 +59,13 @@ glasgowHaskell target = case tgVersion target of
 
 -- | An explicitly named compiler (@--ghc@) must answer. Without one the
 -- @ghc@ on @PATH@ is asked, and bundling falls back to 'builtinGhc' when it
--- cannot be: a machine with no GHC at all can still bundle.
-resolveTargetGhc :: Maybe FilePath -> IO (Either BundleError TargetGhc)
-resolveTargetGhc explicit = case explicit of
-  Just exe -> either (Left . GhcProbeError exe) Right <$> probeGhc exe
-  Nothing -> do
+-- cannot be: a machine with no GHC at all can still bundle. A stated version
+-- runs no process.
+resolveTargetGhc :: GhcSource -> IO (Either BundleError TargetGhc)
+resolveTargetGhc source = case source of
+  GhcVersion version -> pure (Right (TargetGhc version (preludeNamesFor version)))
+  GhcExecutable exe -> either (Left . GhcProbeError exe) Right <$> probeGhc exe
+  GhcOnPath -> do
     probed <- probeGhc "ghc"
     case probed of
       Right target -> pure (Right target)
@@ -70,7 +73,7 @@ resolveTargetGhc explicit = case explicit of
         hPutStrLn stderr $
           "note: could not ask ghc for its version and Prelude ("
             <> why
-            <> "); assuming GHC 9.12. Pass --ghc to name the compiler."
+            <> "); assuming GHC 9.12. Pass --ghc or --ghc-version to name the compiler."
         pure (Right builtinGhc)
 
 probeGhc :: FilePath -> IO (Either String TargetGhc)

@@ -31,6 +31,15 @@ Pass your solution file and your library directory. The bundle is printed to std
 bundler-hs Main.hs --lib path/to/your/library > submission.hs
 ```
 
+> [!TIP]
+> **Pass `--ghc-version` to make it much faster.** By default every run starts `ghc` three times to ask about your compiler, which takes most of the run time. State the version of the judge's GHC to skip that (e.g., about 0.36s to 0.03s on a small file):
+>
+> ```sh
+> bundler-hs Main.hs --lib path/to/your/library --ghc-version 9.8.4 > submission.hs
+> ```
+>
+> See [Target compiler](#target-compiler) for details.
+
 <details>
 <summary><code>bundler-hs --help</code></summary>
 
@@ -39,10 +48,10 @@ bundler-hs Main.hs --lib path/to/your/library > submission.hs
 ```text
 bundler-hs - Haskell source bundler for competitive programming
 
-Usage: bundler-hs FILE [--lib DIR] [-D|--define NAME[=VALUE]] [--ghc PATH] [--rename-cmd CMD] 
-                  [--format-cmd CMD | --no-format] [--minify] [--minify-lib] [--minify-app] 
-                  [--minify-import] [--minify-language-extensions] [--tree-shake] [--tree-shake-lib]
-                  [--tree-shake-app] [--embed-position POS] [-v|--version]
+Usage: bundler-hs FILE [--lib DIR] [-D|--define NAME[=VALUE]] [--ghc PATH | --ghc-version VERSION] 
+                  [--rename-cmd CMD] [--format-cmd CMD | --no-format] [--minify] [--minify-lib] 
+                  [--minify-app] [--minify-import] [--minify-language-extensions] [--tree-shake] 
+                  [--tree-shake-lib] [--tree-shake-app] [--embed-position POS] [-v|--version]
 
   Expand local library imports into one self-contained Haskell file on stdout
 
@@ -52,6 +61,8 @@ Available options:
   -D,--define NAME[=VALUE] Define a CPP macro for the library modules' # directives (repeatable)
   --ghc PATH               GHC the bundle is built for: its version and Prelude are queried
                            (default: ghc on PATH)
+  --ghc-version VERSION    Version of the GHC the bundle is built for, e.g. 9.8.4: faster, as no ghc
+                           is run
   --rename-cmd CMD         External command deciding renamed names (protocol at the bottom of this
                            help)
   --format-cmd CMD         Format with a shell command (stdin to stdout)
@@ -228,7 +239,15 @@ The bundle is built by the judge's GHC, and its version decides two things. One 
 bundler-hs Main.hs --lib path/to/your/library --ghc ghc-9.8.4 > submission.hs
 ```
 
-Without any `ghc` it assumes GHC 9.12 and says so on stderr.
+Or state the version with `--ghc-version`. No `ghc` is run, so it is faster and the compiler does not need to be installed:
+
+```sh
+bundler-hs Main.hs --lib path/to/your/library --ghc-version 9.8.4 > submission.hs
+```
+
+The `Prelude` names then come from a built-in list, which covers GHC 9.4 to 9.12. Use `--ghc` for other versions. The two options cannot be combined.
+
+Without any `ghc` or `--ghc-version` it assumes GHC 9.12 and says so on stderr.
 
 ### Tree shaking
 

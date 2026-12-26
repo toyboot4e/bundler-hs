@@ -5,17 +5,19 @@ import Bundler.Config
   ( Config (..),
     EmbedPosition (..),
     FormatMode (..),
+    GhcSource (..),
     noMinify,
     noTreeShake,
     parseConfigFromArgs,
   )
 import Bundler.Error (BundleError (..), renderBundleError)
 import Bundler.Ghc (TargetGhc (..), builtinGhc, glasgowHaskell, parsePreludeExports)
+import Bundler.PreludeNames (preludeNamesFor)
 import Control.Exception (bracket_)
 import Control.Monad (filterM, when)
 import Data.ByteString.Lazy qualified as LBS
 import Data.List (isInfixOf, isPrefixOf, sort)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (isJust)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.IO.Encoding (char8, getLocaleEncoding, setLocaleEncoding)
@@ -68,6 +70,9 @@ main = do
                 [ formatFailureSalvage,
                   utf8UnderNonUtf8Locale,
                   builtinPreludeMatchesGhc,
+                  statedVersionPrelude,
+                  statedVersionRunsNoGhc,
+                  malformedGhcVersion,
                   ghcVersionMacro,
                   missingGhcFallsBack,
                   unusableExplicitGhcFails
@@ -89,7 +94,7 @@ formatFailureSalvage = testCase "format failure saves the unformatted bundle" $ 
           { cfgInput = fixture </> "Main.hs",
             cfgLibDirs = [],
             cfgDefines = [],
-            cfgGhc = Just pinnedGhc,
+            cfgGhc = GhcExecutable pinnedGhc,
             cfgRenameCmd = Nothing,
             cfgFormat = format,
             cfgMinify = noMinify,
@@ -118,7 +123,7 @@ formatFailureSalvage = testCase "format failure saves the unformatted bundle" $ 
   removeDirectoryRecursive sandbox
 
 -- | A plain bundling of one fixture under the given compiler setting.
-plainConfig :: FilePath -> Maybe FilePath -> Config
+plainConfig :: FilePath -> GhcSource -> Config
 plainConfig fixture ghc =
   Config
     { cfgInput = fixture </> "Main.hs",
@@ -142,6 +147,43 @@ builtinPreludeMatchesGhc =
         ("test" </> "fake-ghc" </> "9.10.3" </> "lib" </> "x86_64-linux-ghc-9.10.3" </> "base-4.20.2.0" </> "Prelude" <.> "hi")
     assertEqual "names" (tgPrelude builtinGhc) (parsePreludeExports dump)
 
+statedVersionPrelude :: TestTree
+statedVersionPrelude =
+  testCase "Prelude names of a stated version match its real interface" $ do
+    dump <-
+      readFile
+        ("test" </> "fake-ghc" </> "9.8.4" </> "lib" </> "x86_64-linux-ghc-9.8.4" </> "base-4.19.2.0" </> "Prelude" <.> "hi")
+    assertEqual "9.8.4" (parsePreludeExports dump) (preludeNamesFor [9, 8, 4])
+    assertEqual "9.10" (tgPrelude builtinGhc) (preludeNamesFor [9, 10])
+
+-- | With an empty PATH a probe could only fall back to the built-in
+-- compiler, which renames foldl'.
+statedVersionRunsNoGhc :: TestTree
+statedVersionRunsNoGhc =
+  testCase "--ghc-version bundles for that version without a ghc" $ do
+    path <- getEnv "PATH"
+    let fixture = fixturesRoot </> "prelude-ghc-version"
+        bundleAs source =
+          bundle (plainConfig fixture source)
+            >>= either (assertFailure . renderBundleError) pure
+    expected <- bundleAs (GhcExecutable (fakeGhc "9.8.4"))
+    actual <-
+      bracket_ (setEnv "PATH" "") (setEnv "PATH" path) (bundleAs (GhcVersion [9, 8, 4]))
+    assertEqual "same bundle as asking ghc 9.8.4" expected actual
+
+malformedGhcVersion :: TestTree
+malformedGhcVersion =
+  testCase "--ghc-version rejects anything but a dotted version" $ do
+    let parse v = parseConfigFromArgs ["Main.hs", "--ghc-version", v]
+        rejected v = assertBool v (either (const True) (const False) (parse v))
+    mapM_ rejected ["", "9", "9.", "9..8", "ghc-9.8.4"]
+    case cfgGhc <$> parse "9.8.4" of
+      Right (GhcVersion [9, 8, 4]) -> pure ()
+      other -> assertFailure (show other)
+    assertBool
+      "--ghc and --ghc-version are exclusive"
+      (either (const True) (const False) (parseConfigFromArgs ["Main.hs", "--ghc", "ghc", "--ghc-version", "9.8.4"]))
+
 ghcVersionMacro :: TestTree
 ghcVersionMacro =
   testCase "__GLASGOW_HASKELL__ follows the compiler version" $ do
@@ -159,7 +201,7 @@ missingGhcFallsBack =
       bracket_
         (setEnv "PATH" "")
         (setEnv "PATH" path)
-        (bundle (plainConfig (fixturesRoot </> "prelude-ghc-version") Nothing))
+        (bundle (plainConfig (fixturesRoot </> "prelude-ghc-version") GhcOnPath))
     out <- either (assertFailure . renderBundleError) pure result
     assertBool ("foldl' was not moved out of Prelude's way:\n" <> out) ("foldl'F ::" `isInfixOf` out)
 
@@ -169,7 +211,7 @@ unusableExplicitGhcFails :: TestTree
 unusableExplicitGhcFails =
   testCase "--ghc naming an unusable compiler is an error" $ do
     let fixture = fixturesRoot </> "prelude-ghc-version"
-    result <- bundle (plainConfig fixture (Just (fixture </> "no-such-ghc")))
+    result <- bundle (plainConfig fixture (GhcExecutable (fixture </> "no-such-ghc")))
     case result of
       Left (GhcProbeError {}) -> pure ()
       Left err -> assertFailure ("unexpected error: " <> renderBundleError err)
@@ -182,7 +224,7 @@ utf8UnderNonUtf8Locale :: TestTree
 utf8UnderNonUtf8Locale =
   testCase "non-ASCII source survives a non-UTF-8 locale" $ do
     let fixture = fixturesRoot </> "utf8-format-cmd"
-        cfg = plainConfig fixture (Just pinnedGhc)
+        cfg = plainConfig fixture (GhcExecutable pinnedGhc)
     locale <- getLocaleEncoding
     result <-
       bracket_ (setLocaleEncoding char8) (setLocaleEncoding locale) (bundle cfg)
@@ -200,7 +242,7 @@ utf8UnderNonUtf8Locale =
 -- @expected.err.golden@ asserts the rendered bundling error; otherwise
 -- @expected.golden@ asserts stdout (and, with @HSB_TEST_COMPILE=1@, that
 -- the bundle compiles under @ghc -fno-code@). Unless the arguments name a
--- compiler with @--ghc@, the fixture is bundled for 'pinnedGhc'.
+-- compiler with @--ghc@ or @--ghc-version@, the fixture is bundled for 'pinnedGhc'.
 -- A @known-broken@ file exempts the fixture from the compile check and
 -- says why: its golden records output that does /not/ compile, pinning a
 -- limitation of the bundler so that fixing it shows up as a golden diff.
@@ -217,7 +259,9 @@ fixtureTest compileGate name = do
           cfg
             { cfgInput = dir </> cfgInput cfg,
               cfgLibDirs = map (dir </>) (cfgLibDirs cfg),
-              cfgGhc = Just (fromMaybe pinnedGhc (cfgGhc cfg))
+              cfgGhc = case cfgGhc cfg of
+                GhcOnPath -> GhcExecutable pinnedGhc
+                source -> source
             }
     result <- bundle rebased
     case (errCase, result) of
