@@ -31,7 +31,67 @@ Pass your solution file and your library directory. The bundle is printed to std
 bundler-hs Main.hs --lib path/to/your/library > submission.hs
 ```
 
-See `bundler-hs --help` for the full list of options.
+<details>
+<summary><code>bundler-hs --help</code></summary>
+
+<!-- `$ cabal run -v0 bundler-hs -- --help` as text -->
+
+```text
+bundler-hs - Haskell source bundler for competitive programming
+
+Usage: bundler-hs FILE [--lib DIR] [-D|--define NAME[=VALUE]] [--ghc PATH] [--rename-cmd CMD] 
+                  [--format-cmd CMD | --no-format] [--minify] [--minify-lib] [--minify-app] 
+                  [--minify-import] [--minify-language-extensions] [--tree-shake] [--tree-shake-lib]
+                  [--tree-shake-app] [--embed-position POS] [-v|--version]
+
+  Expand local library imports into one self-contained Haskell file on stdout
+
+Available options:
+  FILE                     Haskell source file to bundle
+  --lib DIR                Directory of local library modules to expand (repeatable)
+  -D,--define NAME[=VALUE] Define a CPP macro for the library modules' # directives (repeatable)
+  --ghc PATH               GHC the bundle is built for: its version and Prelude are queried
+                           (default: ghc on PATH)
+  --rename-cmd CMD         External command deciding renamed names (protocol at the bottom of this
+                           help)
+  --format-cmd CMD         Format with a shell command (stdin to stdout)
+  --no-format              Emit the raw pretty-printer output without formatting
+  --minify                 Minify everything except your own file (shorthand)
+  --minify-lib             Minify the expanded library code into one layout-free line (comments
+                           dropped)
+  --minify-app             Minify your own file's declarations too
+  --minify-import          Minify the import section into one line
+  --minify-language-extensions
+                           Combine all LANGUAGE pragmas into a single {-# LANGUAGE A, B, ... #-}
+                           line
+  --tree-shake             Drop unreachable declarations everywhere (shorthand for the two below)
+  --tree-shake-lib         Drop library declarations your code never reaches
+  --tree-shake-app         Drop your own declarations that your exports (or main) never reach
+  --embed-position POS     Where library code goes relative to your own: after (default) or before
+  -h,--help                Show this help text
+  -v,--version             Show version
+
+--rename-cmd is queried in lockstep via stdin/stdout, one line per name:
+
+    kind <TAB> module <TAB> name <TAB> default-suffix  ->  new-name
+
+  kind is value, type, con, field, op, or extmod.
+  `echo "$name$suffix"` reproduces the default behavior. The suffix comes
+  last because it is empty for a name the default rule leaves as it is.
+
+  Example script:
+
+    #!/bin/sh
+    tab=$(printf '\t')
+    while IFS="$tab" read -r kind mod name suffix; do
+      case "$mod" in
+        SuffixArray) printf '%sSA\n' "$name" ;;
+        *)           printf '%s%s\n' "$name" "$suffix" ;;
+      esac
+    done
+```
+
+</details>
 
 ## Features
 
@@ -197,6 +257,14 @@ You can shrink the bundle when the judge limits the source size, or to shrink no
 
 ```sh
 bundler-hs Main.hs --lib path/to/your/library --minify > submission.hs
+```
+
+### Library position
+
+The library code goes after your own code by default. Use `--embed-position before` to put it first:
+
+```sh
+bundler-hs Main.hs --lib path/to/your/library --embed-position before > submission.hs
 ```
 
 ### Formatting

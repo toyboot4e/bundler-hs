@@ -63,6 +63,7 @@
               pkgs.haskellPackages.haskell-language-server
               pkgs.just
               pkgs.hk
+              pkgs.mdsh
               treefmtEval.config.build.wrapper
             ];
             shellHook = ''

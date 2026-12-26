@@ -8,6 +8,12 @@ local fast = new Mapping<String, Step> {
         check = "treefmt --no-cache --fail-on-change {{ files }}"
         fix = "treefmt --no-cache {{ files }}"
     }
+    ["mdsh"] {
+        glob = List("README.md", "src/Bundler/Config.hs", "app/**", "*.cabal", "cabal.project")
+        check = "mdsh --frozen"
+        fix = "mdsh"
+        stage = List("README.md")
+    }
     ["check_merge_conflict"] = Builtins.check_merge_conflict
 }
 
